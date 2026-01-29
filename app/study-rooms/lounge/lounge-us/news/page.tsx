@@ -1,12 +1,17 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { ethers } from "ethers";
-import { motion } from "framer-motion";
-import { BanknotesIcon, ArrowPathIcon, NewspaperIcon } from "@heroicons/react/24/outline"; // Adicionei NewspaperIcon se quiser variar
+import { motion, AnimatePresence } from "framer-motion";
+import { 
+    BanknotesIcon, 
+    ArrowPathIcon, 
+    GlobeAmericasIcon // Ícone novo para o botão
+} from "@heroicons/react/24/outline"; 
 import { ZAEON_CONFIG, ABIS } from "src/config/contracts";
 
-// --- CORREÇÃO AQUI ---
-// Removemos o 'null' e colocamos objetos com a estrutura correta.
+// IMPORTANTE: Importando o globo da mesma pasta
+import InteractiveGlobe from "components/sub/InteractiveGlobe"; 
+
 const NEWS_DATA = [
     {
         id: "static-1",
@@ -15,9 +20,8 @@ const NEWS_DATA = [
         title: "Protocol Initialization",
         description: "Zaeon Protocol contracts deployed on Cronos chain.",
         location: "Global",
-        // Note: Como é um dado estático, passamos o componente do ícone diretamente
         icon: <ArrowPathIcon className="w-4 h-4" />, 
-        isLive: false // Importante ser false para pegar o estilo cinza/branco
+        isLive: false 
     },
     {
         id: "static-2",
@@ -30,22 +34,26 @@ const NEWS_DATA = [
         isLive: false
     }
 ];
-// Se não quiser dados iniciais, use apenas: const NEWS_DATA = [];
 
 export default function NewsModule() {
     const [liveEvents, setLiveEvents] = useState<any[]>([]);
+    
+    // NOVO ESTADO: Controla a visibilidade do Globo
+    const [showGlobe, setShowGlobe] = useState(false);
 
     useEffect(() => {
-        // Setup a Read-Only Provider (No wallet needed to view news)
-        // Nota: Certifique-se que ZAEON_CONFIG.RPC_URL está definido no seu config
-        const provider = new ethers.JsonRpcProvider(ZAEON_CONFIG.RPC_URL);
+        // Setup a Read-Only Provider
+        // Fallback simples caso a config esteja vazia para evitar crash no front sem env
+        const rpcUrl = ZAEON_CONFIG?.RPC_URL || "https://evm.cronos.org"; 
+        
+        // Verificação de segurança antes de instanciar contrato
+        if (!ZAEON_CONFIG?.ADDRESSES?.TREASURY) return;
+
+        const provider = new ethers.JsonRpcProvider(rpcUrl);
         const treasury = new ethers.Contract(ZAEON_CONFIG.ADDRESSES.TREASURY, ABIS.TREASURY, provider);
 
         const fetchEvents = async () => {
-            // Get events from the last blocks
             try {
-                // Nota: queryFilter pode ser pesado dependendo do RPC. 
-                // Às vezes é bom limitar blocos: queryFilter("FundsAllocated", -10000, "latest")
                 const events = await treasury.queryFilter("FundsAllocated"); 
                 const formattedEvents = events.reverse().map((e: any, i) => ({
                     id: `live-${i}`,
@@ -63,7 +71,6 @@ export default function NewsModule() {
 
         fetchEvents();
 
-        // Setup Listener
         const listener = (agent: string, tokenId: bigint, amount: bigint) => {
              const newEvent = {
                 id: `live-new-${Date.now()}`,
@@ -78,28 +85,59 @@ export default function NewsModule() {
              setLiveEvents(prev => [newEvent, ...prev]);
         };
         
-        treasury.on("FundsAllocated", listener);
-        return () => { treasury.off("FundsAllocated", listener); };
+        try {
+            treasury.on("FundsAllocated", listener);
+        } catch (e) { console.log("Listener error", e)}
+
+        return () => { 
+            try { treasury.off("FundsAllocated", listener); } catch(e){} 
+        };
     }, []);
 
-    // Merge Live Data + Historical Data
-    // O erro acontecia aqui ao renderizar porque NEWS_DATA tinha null
     const combinedData = [...liveEvents, ...NEWS_DATA];
 
     return (
-        <div className="w-full pb-20">
+        <div className="w-full pb-20 relative">
+             
+             {/* --- COMPONENTE DO GLOBO (Renderizado Condicionalmente) --- */}
+             <AnimatePresence>
+                {showGlobe && (
+                    <motion.div 
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 z-[9999]" // Z-index alto para cobrir tudo
+                    >
+                        <InteractiveGlobe 
+                            projectTitle="ZAEON NETWORK [GLOBAL]"
+                            complexityScore={85} // Valor alto para o globo ficar bem denso e bonito
+                            onClose={() => setShowGlobe(false)}
+                        />
+                    </motion.div>
+                )}
+             </AnimatePresence>
+
              {/* Header */}
             <div className="flex items-center justify-between mb-8 px-2">
                 <h3 className="text-sm font-black uppercase tracking-widest text-[#0f172a] dark:text-white/80 flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
                     Protocol Feed
                 </h3>
+
+                {/* --- BOTÃO NOVO AQUI --- */}
+                <button 
+                    onClick={() => setShowGlobe(true)}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-[10px] font-bold text-cyan-600 dark:text-cyan-400 uppercase tracking-wider hover:bg-cyan-500/20 hover:scale-105 transition-all"
+                >
+                    <GlobeAmericasIcon className="w-4 h-4" />
+                    Network View
+                </button>
             </div>
 
             <div className="space-y-4">
                 {combinedData.map((item, index) => (
                     <motion.div
-                        key={item.id} // Certifique-se que o ID é único
+                        key={item.id} 
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
                         className={`group relative p-6 rounded-3xl border transition-all cursor-pointer hover:shadow-lg 

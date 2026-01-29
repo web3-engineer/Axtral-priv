@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useTranslation } from "react-i18next";
 import { useSession } from "next-auth/react";
-import logoPng from "@/app/zaeon-name.png";
+import logoPng from "public/axtral-logo.png";
 
 import ThemeToggle from "@/components/sub/ThemeToggle";
 import "../../src/i18n";
