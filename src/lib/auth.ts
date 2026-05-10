@@ -1,48 +1,46 @@
 import type { NextAuthOptions } from "next-auth";
-import GoogleProvider from "next-auth/providers/google";
-import { MongoDBAdapter } from "@auth/mongodb-adapter";
-import { clientPromise } from "@/src/lib/db";
-import { MongoClient } from "mongodb";
+import CredentialsProvider from "next-auth/providers/credentials";
 
 export const authOptions: NextAuthOptions = {
-    adapter: MongoDBAdapter(clientPromise),
     providers: [
-        GoogleProvider({
-            clientId: process.env.GOOGLE_CLIENT_ID!,
-            clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-            checks: ['none'],
-        }),
+        CredentialsProvider({
+            name: "Mock Login",
+            credentials: {
+                username: { label: "Username", type: "text", placeholder: "demo" },
+                password: { label: "Password", type: "password", placeholder: "demo" }
+            },
+            async authorize(credentials) {
+                // Mock user
+                return {
+                    id: "mock-user-1",
+                    name: "Demo User",
+                    email: "demo@axtral.com",
+                    image: "https://i.pravatar.cc/150?u=demo",
+                    role: "PRODUCER"
+                };
+            }
+        })
     ],
     session: { strategy: "jwt" },
     callbacks: {
-        async jwt({ token, user, trigger, session }) {
+        async jwt({ token, user }) {
             if (user) {
                 token.id = user.id;
                 token.email = user.email;
                 // @ts-ignore
-                token.role = user.role || "student";
+                token.role = user.role;
             }
-            if (trigger === "update" && session) return { ...token, ...session };
             return token;
         },
         async session({ session, token }) {
-            if (session?.user && token.email) {
-                const client = (await clientPromise) as MongoClient;
-                const db = client.db();
-                const dbUser = await db.collection("User").findOne({ email: token.email });
-                if (dbUser) {
-                    session.user.name = dbUser.name || session.user.name;
-                    session.user.image = dbUser.image || session.user.image;
-                    // @ts-ignore
-                    session.user.role = dbUser.role || "student";
-                    // @ts-ignore
-                    session.user.course = dbUser.course || "";
-                    // @ts-ignore
-                    session.user.isAdmin = dbUser.email === "donmartinezcaiudoceu@gmail.com";
-                }
+            if (session?.user) {
+                session.user.name = "Demo User";
+                session.user.email = "demo@axtral.com";
+                // @ts-ignore
+                session.user.role = token.role || "PRODUCER";
             }
             return session;
         }
     },
-    secret: process.env.NEXTAUTH_SECRET,
+    secret: "mock-secret-for-vercel-deploy",
 };

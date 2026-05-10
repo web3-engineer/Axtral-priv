@@ -1,5 +1,5 @@
 datasource db {
-  provider = "mongodb"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -7,87 +7,213 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// --- MODELO DE USUÁRIO (O CORAÇÃO DO SISTEMA) ---
+enum Role {
+  CLIENT
+  PRODUCER
+  ADMIN
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  PAUSED
+  FAILED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  PREPARING
+  SHIPPED
+  DELIVERED
+  CANCELED
+}
+
 model User {
-  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  id            String    @id @default(cuid())
   name          String?
-  email         String?   @unique
+  email         String    @unique
   emailVerified DateTime?
-  image         String?   // Aqui será salva a foto em Base64 ou URL
+  image         String?
+  password      String?
+  role          Role      @default(CLIENT)
 
-  // --- DADOS DO MENU "OPTIONS" (PERFIL CUSTOM) ---
-  course        String?   // Ex: "Computer Science"
-  bio           String?   // Biografia curta
-
-  // --- DADOS DO MODAL DE "ONBOARDING" ---
-  role          String?   // "student", "researcher", "entrepreneur", etc.
-  phone         String?   // "(00) 00000-0000"
-  identityId    String?   // O ID digitado (CPF, Matrícula, etc.)
-  idType        String?   // "wallet" ou "role_id"
-  walletAddress String?   // Caso o usuário conecte via Wallet no futuro
-
-  // --- DADOS DE COMPROVAÇÃO E ADMIN ---
-  kycStatus     String    @default("pending") // "pending", "approved", "rejected"
-  documents     Json?     // Para salvar metadados dos PDFs enviados (ex: { nome: "comprovante.pdf", date: "..." })
-  institution   String?   // Caso seja professor ou pesquisador
-
-  // Datas de controle
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  // Relacionamentos para o NextAuth (Obrigatório para Login funcionar com Banco)
   accounts      Account[]
   sessions      Session[]
-
-  // Relacionamento com o Feed (Opcional por enquanto, mas recomendado para o futuro)
-  posts         Post[]
-  comments      Comment[]
+  
+  // Relações específicas
+  producerProfile ProducerProfile?
+  subscriptions   Subscription[]
+  orders          Order[]
+  addresses       Address[]
+  reviews         Review[]
+  complianceLogs  ComplianceLog[]
 }
 
-// --- MODELOS DE FEED (ATUALIZADOS PARA RELAÇÃO) ---
-model Post {
-  id        String    @id @default(auto()) @map("_id") @db.ObjectId
-  content   String
-  likes     String[]  @default([])
-  createdAt DateTime  @default(now())
-
-  // Linkando o Post ao Usuário Real (Opcional: mantive user String para compatibilidade antiga)
-  user      String    // Nome de exibição (Snapshotted)
-
-  // Relação real (Para quando quisermos puxar a foto atualizada)
-  userId    String?   @db.ObjectId
-  author    User?     @relation(fields: [userId], references: [id])
-
-  comments  Comment[]
+model ProducerProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  businessName   String
+  document       String?  // CNPJ / CPF etc.
+  description    String?
+  isApproved     Boolean  @default(false)
+  stripeAccountId String?
+  
+  products       Product[]
+  
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
-model Comment {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  content   String
-  user      String   // Nome de exibição
+model Product {
+  id                String          @id @default(cuid())
+  producerId        String
+  producer          ProducerProfile @relation(fields: [producerId], references: [id])
+  
+  name              String
+  description       String
+  composition       String          // allowed composition
+  legalDisclaimer   String          // mandatory disclaimer
+  price             Float
+  frequency         String          // e.g. "monthly", "bi-weekly"
+  imageUrl          String?
+  stock             Int             @default(0)
+  isActive          Boolean         @default(true)
+  isApproved        Boolean         @default(false)
+  
+  subscriptions     Subscription[]
+  orderItems        OrderItem[]
+  reviews           Review[]
+
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+}
+
+model Subscription {
+  id              String             @id @default(cuid())
+  userId          String
+  user            User               @relation(fields: [userId], references: [id])
+  productId       String
+  product         Product            @relation(fields: [productId], references: [id])
+  
+  stripeSubId     String?            @unique
+  status          SubscriptionStatus @default(ACTIVE)
+  currentPeriodEnd DateTime?
+  
+  orders          Order[]
+
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+}
+
+model Order {
+  id              String       @id @default(cuid())
+  userId          String
+  user            User         @relation(fields: [userId], references: [id])
+  subscriptionId  String?
+  subscription    Subscription? @relation(fields: [subscriptionId], references: [id])
+  
+  status          OrderStatus  @default(PENDING)
+  total           Float
+  stripePaymentId String?
+  
+  items           OrderItem[]
+  payment         Payment?
+  
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+model OrderItem {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Int
+  price     Float
+}
+
+model Payment {
+  id        String   @id @default(cuid())
+  orderId   String   @unique
+  order     Order    @relation(fields: [orderId], references: [id])
+  
+  amount    Float
+  currency  String   @default("BRL")
+  status    String   // "succeeded", "failed", etc.
+  
   createdAt DateTime @default(now())
-
-  postId    String   @db.ObjectId
-  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
-
-  // Relação real com Usuário
-  userId    String?  @db.ObjectId
-  author    User?    @relation(fields: [userId], references: [id])
 }
 
-// --- MODELOS PADRÃO DO NEXTAUTH (NECESSÁRIOS PARA ADAPTER) ---
+model Address {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  street     String
+  number     String
+  complement String?
+  neighborhood String
+  city       String
+  state      String
+  zipCode    String
+  country    String   @default("BR")
+  isDefault  Boolean  @default(false)
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  
+  rating    Int
+  comment   String?
+  
+  createdAt DateTime @default(now())
+}
+
+model AdminApproval {
+  id           String   @id @default(cuid())
+  entityType   String   // "PRODUCER", "PRODUCT"
+  entityId     String
+  status       String   // "APPROVED", "REJECTED"
+  adminNotes   String?
+  
+  createdAt    DateTime @default(now())
+}
+
+model ComplianceLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String   // e.g. "ACCEPTED_TERMS", "AGE_VERIFICATION"
+  ipAddress   String?
+  userAgent   String?
+  
+  createdAt   DateTime @default(now())
+}
+
+// NextAuth standard models
 model Account {
-  id                String  @id @default(auto()) @map("_id") @db.ObjectId
-  userId            String  @db.ObjectId
+  id                String  @id @default(cuid())
+  userId            String
   type              String
   provider          String
   providerAccountId String
-  refresh_token     String? @db.String
-  access_token      String? @db.String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
   expires_at        Int?
   token_type        String?
   scope             String?
-  id_token          String? @db.String
+  id_token          String? @db.Text
   session_state     String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -96,9 +222,9 @@ model Account {
 }
 
 model Session {
-  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  id           String   @id @default(cuid())
   sessionToken String   @unique
-  userId       String   @db.ObjectId
+  userId       String
   expires      DateTime
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
